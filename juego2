@@ -1,0 +1,195 @@
+import { useState, useEffect, useCallback, useRef } from "react";
+
+const CELL_SIZE = 40;
+const COLS = 15;
+const ROWS = 13;
+const GAME_TIME = 300;
+
+function generateMaze(cols, rows) {
+  const maze = Array.from({ length: rows }, () => Array(cols).fill(1));
+  function carve(x, y) {
+    maze[y][x] = 0;
+    const dirs = [[0,-2],[0,2],[-2,0],[2,0]].sort(() => Math.random() - 0.5);
+    for (const [dx, dy] of dirs) {
+      const nx = x + dx, ny = y + dy;
+      if (nx > 0 && nx < cols - 1 && ny > 0 && ny < rows - 1 && maze[ny][nx] === 1) {
+        maze[y + dy / 2][x + dx / 2] = 0;
+        carve(nx, ny);
+      }
+    }
+  }
+  carve(1, 1);
+  maze[1][1] = 0;
+  maze[rows - 2][cols - 2] = 0;
+  return maze;
+}
+
+function manhattanDist(a, b) {
+  return Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+}
+
+function findPath(maze, start, end) {
+  const queue = [{ ...start, path: [] }];
+  const visited = new Set();
+  visited.add(`${start.x},${start.y}`);
+  const dirs = [[0,1],[0,-1],[1,0],[-1,0]];
+  while (queue.length) {
+    const { x, y, path } = queue.shift();
+    if (x === end.x && y === end.y) return path;
+    for (const [dx, dy] of dirs) {
+      const nx = x + dx, ny = y + dy;
+      const key = `${nx},${ny}`;
+      if (!visited.has(key) && maze[ny]?.[nx] === 0) {
+        visited.add(key);
+        queue.push({ x: nx, y: ny, path: [...path, { x: nx, y: ny }] });
+      }
+    }
+  }
+  return [];
+}
+
+function simulateKey(key) {
+  window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+}
+
+const mobileBtn = {
+  background: "#1a1a2e",
+  color: "white",
+  border: "2px solid #ff4444",
+  borderRadius: "10px",
+  width: "54px",
+  height: "54px",
+  fontSize: "1.3rem",
+  cursor: "pointer",
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  userSelect: "none",
+  WebkitUserSelect: "none",
+  touchAction: "manipulation",
+};
+
+export default function MazeGame() {
+  const [maze, setMaze] = useState(() => generateMaze(COLS, ROWS));
+  const [player, setPlayer] = useState({ x: 1, y: 1 });
+  const [matias, setMatias] = useState({ x: COLS - 2, y: ROWS - 2 });
+  const [timeLeft, setTimeLeft] = useState(GAME_TIME);
+  const [gameState, setGameState] = useState("playing");
+  const [isClose, setIsClose] = useState(false);
+  const [matiasEmoji, setMatiasEmoji] = useState("🤰");
+  const [steps, setSteps] = useState(0);
+  const playerRef = useRef({ x: 1, y: 1 });
+  const matiasRef = useRef({ x: COLS - 2, y: ROWS - 2 });
+  const gameStateRef = useRef("playing");
+  const mazeRef = useRef(maze);
+
+  const exit = { x: COLS - 2, y: 1 };
+
+  const resetGame = useCallback(() => {
+    const newMaze = generateMaze(COLS, ROWS);
+    mazeRef.current = newMaze;
+    const p = { x: 1, y: 1 };
+    const m = { x: COLS - 2, y: ROWS - 2 };
+    playerRef.current = p;
+    matiasRef.current = m;
+    gameStateRef.current = "playing";
+    setMaze(newMaze);
+    setPlayer(p);
+    setMatias(m);
+    setTimeLeft(GAME_TIME);
+    setGameState("playing");
+    setIsClose(false);
+    setMatiasEmoji("🤰");
+    setSteps(0);
+  }, []);
+
+  // Timer
+  useEffect(() => {
+    if (gameState !== "playing") return;
+    const interval = setInterval(() => {
+      setTimeLeft(t => {
+        if (t <= 1) {
+          gameStateRef.current = "timeout";
+          setGameState("timeout");
+          return 0;
+        }
+        return t - 1;
+      });
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [gameState]);
+
+  // Matías AI
+  useEffect(() => {
+    if (gameState !== "playing") return;
+    const interval = setInterval(() => {
+      if (gameStateRef.current !== "playing") return;
+      const p = playerRef.current;
+      const m = matiasRef.current;
+      const path = findPath(mazeRef.current, m, p);
+      if (path.length > 0) {
+        const next = path[0];
+        matiasRef.current = next;
+        setMatias({ ...next });
+        const dist = manhattanDist(next, p);
+        setIsClose(dist < 5);
+        if (dist <= 1) {
+          setMatiasEmoji("🍔");
+        } else if (dist < 5) {
+          setMatiasEmoji("🏃‍♂️");
+        } else {
+          setMatiasEmoji("🤰");
+        }
+        if (next.x === p.x && next.y === p.y) {
+          gameStateRef.current = "eaten";
+          setGameState("eaten");
+        }
+      }
+    }, 550);
+    return () => clearInterval(interval);
+  }, [gameState]);
+
+  // Player keyboard movement
+  useEffect(() => {
+    if (gameState !== "playing") return;
+    const handler = (e) => {
+      if (gameStateRef.current !== "playing") return;
+      const keyMap = {
+        ArrowUp: [0, -1], ArrowDown: [0, 1],
+        ArrowLeft: [-1, 0], ArrowRight: [1, 0],
+        w: [0, -1], s: [0, 1], a: [-1, 0], d: [1, 0],
+      };
+      const dir = keyMap[e.key];
+      if (!dir) return;
+      e.preventDefault();
+      const prev = playerRef.current;
+      const nx = prev.x + dir[0], ny = prev.y + dir[1];
+      if (mazeRef.current[ny]?.[nx] === 0) {
+        const np = { x: nx, y: ny };
+        playerRef.current = np;
+        setPlayer({ ...np });
+        setSteps(s => s + 1);
+        if (nx === exit.x && ny === exit.y) {
+          gameStateRef.current = "won";
+          setGameState("won");
+        }
+        const dist = manhattanDist(np, matiasRef.current);
+        if (dist <= 1) {
+          gameStateRef.current = "eaten";
+          setGameState("eaten");
+        }
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [gameState]);
+
+  const minutes = Math.floor(timeLeft / 60);
+  const seconds = timeLeft % 60;
+  const danger = timeLeft < 60;
+  const shake = isClose && gameState === "playing";
+
+  return (
+    <div style={{
+      minHeight: "100vh",
+      background:
